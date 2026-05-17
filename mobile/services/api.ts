@@ -1,24 +1,42 @@
-import type { Couple, PetState, PostIt, PearlInventory, AuthSession, User } from '@/types';
+import type {
+  Couple,
+  PetState,
+  PostIt,
+  PearlInventory,
+  CreateBaseResponse,
+  JoinBaseResponse,
+} from '@/types';
+import { snakeToCamel } from '@/utils/snakeToCamel';
 
-const API_BASE = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:8080';
+const API_BASE = process.env.EXPO_PUBLIC_API_URL ?? 'http://10.0.2.2:8080'; // 10.0.2.2 = localhost en emulador Android
 
 type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
-class ApiError extends Error {
+// ---------------------------------------------------------------------------
+// Error tipado — exportado para que los handlers de UI puedan hacer instanceof
+// ---------------------------------------------------------------------------
+
+export class ApiError extends Error {
   constructor(
-    public status: number,
-    message: string
+    public readonly status: number,
+    message: string,
   ) {
     super(message);
     this.name = 'ApiError';
   }
 }
 
+// ---------------------------------------------------------------------------
+// Cliente HTTP base
+// Desempaqueta el sobre {"data": ...} que el backend siempre devuelve
+// y transforma las claves de snake_case a camelCase (via utils/snakeToCamel).
+// ---------------------------------------------------------------------------
+
 async function request<T>(
   method: HttpMethod,
   path: string,
   body?: unknown,
-  token?: string
+  token?: string,
 ): Promise<T> {
   const headers: HeadersInit = { 'Content-Type': 'application/json' };
   if (token) headers['Authorization'] = `Bearer ${token}`;
@@ -26,36 +44,42 @@ async function request<T>(
   const response = await fetch(`${API_BASE}${path}`, {
     method,
     headers,
-    body: body ? JSON.stringify(body) : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 
   if (!response.ok) {
-    const text = await response.text();
-    throw new ApiError(response.status, text || response.statusText);
+    // El backend devuelve {"error": "..."} en fallos; extraemos el mensaje.
+    let errMsg = response.statusText;
+    try {
+      const errBody = (await response.json()) as { error?: string };
+      if (errBody.error) errMsg = errBody.error;
+    } catch {
+      // ignore parse failure
+    }
+    throw new ApiError(response.status, errMsg);
   }
 
   if (response.status === 204) return undefined as T;
-  return response.json() as Promise<T>;
+
+  // Desempaqueta el sobre estándar {"data": {...}} y convierte a camelCase.
+  const envelope = (await response.json()) as { data: unknown };
+  return snakeToCamel(envelope.data) as T;
 }
 
 // ---------------------------------------------------------------------------
-// Auth
+// Auth API  (frictionless — no email/password)
 // ---------------------------------------------------------------------------
 
 export const authApi = {
-  login: (email: string, password: string) =>
-    request<AuthSession>('POST', '/auth/login', { email, password }),
+  createBase: () =>
+    request<CreateBaseResponse>('POST', '/auth/create-base'),
 
-  register: (username: string, email: string, password: string) =>
-    request<{ user: User; session: AuthSession }>('POST', '/auth/register', {
-      username,
-      email,
-      password,
-    }),
+  joinBase: (inviteCode: string) =>
+    request<JoinBaseResponse>('POST', '/auth/join-base', { invite_code: inviteCode }),
 };
 
 // ---------------------------------------------------------------------------
-// Couples
+// Couples API
 // ---------------------------------------------------------------------------
 
 export const coupleApi = {
@@ -70,7 +94,7 @@ export const coupleApi = {
 };
 
 // ---------------------------------------------------------------------------
-// Pet
+// Pet API
 // ---------------------------------------------------------------------------
 
 export const petApi = {
@@ -79,7 +103,7 @@ export const petApi = {
 };
 
 // ---------------------------------------------------------------------------
-// Post-its (REST fallback — la interacción en tiempo real va por WS)
+// Post-its API  (REST fallback; la interacción en tiempo real va por WS)
 // ---------------------------------------------------------------------------
 
 export const postitApi = {
@@ -88,7 +112,7 @@ export const postitApi = {
 };
 
 // ---------------------------------------------------------------------------
-// Pearls
+// Pearls API
 // ---------------------------------------------------------------------------
 
 export const pearlApi = {

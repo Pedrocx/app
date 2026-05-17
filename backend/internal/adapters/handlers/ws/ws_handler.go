@@ -1,27 +1,32 @@
 package ws
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/gorilla/websocket"
-	"github.com/google/uuid"
 	"github.com/kuromi-cat/backend/internal/domain"
-	"github.com/kuromi-cat/backend/internal/ports"
 	wsInfra "github.com/kuromi-cat/backend/internal/infrastructure/websocket"
+	"github.com/kuromi-cat/backend/internal/ports"
+	"github.com/kuromi-cat/backend/pkg/middleware"
 )
+
+const wsHandlerTimeout = 5 * time.Second
 
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  4096,
 	WriteBufferSize: 4096,
-	// En producción, validar Origin contra el bundle ID de la app.
+	// En producción: validar Origin contra el bundle ID de la app.
 	CheckOrigin: func(r *http.Request) bool { return true },
 }
 
-// Handler gestiona el upgrade HTTP→WebSocket y el ciclo de vida del cliente.
+// Handler gestiona el upgrade HTTP→WebSocket y enruta los eventos entrantes
+// a los repositorios correspondientes.
 type Handler struct {
 	hub        *wsInfra.Hub
 	petRepo    ports.PetStateRepository
@@ -46,19 +51,18 @@ func NewHandler(
 	}
 }
 
-// ServeWS es el endpoint GET /ws/{coupleID}
-// El token JWT debe venir como query param ?token=<jwt> o header Authorization.
+// ServeWS — GET /ws/{coupleID}
+// El token JWT viene en el query param ?token=<jwt> (WebSocket no admite headers custom).
+// El middleware Auth ya validó el token y escribió el userID en el contexto.
 func (h *Handler) ServeWS(w http.ResponseWriter, r *http.Request) {
 	coupleID := mux.Vars(r)["coupleID"]
-
-	// userID se extrae del JWT ya validado por el middleware de auth.
-	userID, ok := r.Context().Value(contextKeyUserID).(string)
-	if !ok || userID == "" {
+	userID := middleware.UserIDFromContext(r.Context())
+	if userID == "" {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 
-	// Verificar que el usuario pertenece a la pareja.
+	// Verificar que el usuario pertenece a la pareja antes de hacer el upgrade.
 	couple, err := h.coupleRepo.FindByID(r.Context(), uuid.MustParse(coupleID))
 	if err != nil || !couple.HasMember(uuid.MustParse(userID)) {
 		http.Error(w, "forbidden", http.StatusForbidden)
@@ -79,11 +83,8 @@ func (h *Handler) ServeWS(w http.ResponseWriter, r *http.Request) {
 }
 
 // routeMessage es el MessageHandler inyectado en ReadPump.
-// Enruta cada evento a su caso de uso correspondiente.
+// Cada case crea un context con timeout derivado del context del cliente.
 func (h *Handler) routeMessage(c *wsInfra.Client, msg domain.WSMessage) {
-	ctx := r.Context() // necesitamos un context; se pasa a través del client en una versión real.
-	// En el diseño final, el Client lleva un context cancelable derivado del request.
-
 	switch msg.Event {
 
 	case domain.EventPetFed:
@@ -140,18 +141,20 @@ func (h *Handler) routeMessage(c *wsInfra.Client, msg domain.WSMessage) {
 }
 
 // ---------------------------------------------------------------------------
-// Handlers por evento
+// Event handlers — cada uno deriva un context con timeout del client context
 // ---------------------------------------------------------------------------
 
 func (h *Handler) handleFeedPet(c *wsInfra.Client, p domain.FeedPetPayload) {
-	coupleID := uuid.MustParse(c.CoupleID)
-	pet, err := h.petRepo.FindByCoupleID(r.Context(), coupleID)
+	ctx, cancel := context.WithTimeout(c.Context(), wsHandlerTimeout)
+	defer cancel()
+
+	pet, err := h.petRepo.FindByCoupleID(ctx, uuid.MustParse(c.CoupleID))
 	if err != nil {
 		sendError(c, "pet not found")
 		return
 	}
 	pet.Feed(p.Amount)
-	if err := h.petRepo.Update(r.Context(), pet); err != nil {
+	if err := h.petRepo.Update(ctx, pet); err != nil {
 		sendError(c, "failed to save pet state")
 		return
 	}
@@ -165,14 +168,16 @@ func (h *Handler) handleFeedPet(c *wsInfra.Client, p domain.FeedPetPayload) {
 }
 
 func (h *Handler) handlePetPet(c *wsInfra.Client, p domain.PetPetPayload) {
-	coupleID := uuid.MustParse(c.CoupleID)
-	pet, err := h.petRepo.FindByCoupleID(r.Context(), coupleID)
+	ctx, cancel := context.WithTimeout(c.Context(), wsHandlerTimeout)
+	defer cancel()
+
+	pet, err := h.petRepo.FindByCoupleID(ctx, uuid.MustParse(c.CoupleID))
 	if err != nil {
 		sendError(c, "pet not found")
 		return
 	}
 	pet.Pet(p.Amount)
-	if err := h.petRepo.Update(r.Context(), pet); err != nil {
+	if err := h.petRepo.Update(ctx, pet); err != nil {
 		sendError(c, "failed to save pet state")
 		return
 	}
@@ -190,6 +195,9 @@ func (h *Handler) handleCreatePostIt(c *wsInfra.Client, p domain.CreatePostItPay
 		sendError(c, domain.ErrInvalidPosition.Error())
 		return
 	}
+	ctx, cancel := context.WithTimeout(c.Context(), wsHandlerTimeout)
+	defer cancel()
+
 	postIt := &domain.PostIt{
 		ID:       uuid.New(),
 		CoupleID: uuid.MustParse(c.CoupleID),
@@ -198,9 +206,9 @@ func (h *Handler) handleCreatePostIt(c *wsInfra.Client, p domain.CreatePostItPay
 		PosX:     p.PosX,
 		PosY:     p.PosY,
 		Color:    p.Color,
-		ZIndex:   int(time.Now().UnixMilli()), // monotónico simple
+		ZIndex:   int(time.Now().UnixMilli()),
 	}
-	if err := h.postitRepo.Create(r.Context(), postIt); err != nil {
+	if err := h.postitRepo.Create(ctx, postIt); err != nil {
 		sendError(c, "failed to create post-it")
 		return
 	}
@@ -218,15 +226,17 @@ func (h *Handler) handleMovePostIt(c *wsInfra.Client, p domain.MovePostItPayload
 		sendError(c, domain.ErrInvalidPosition.Error())
 		return
 	}
-	id := uuid.MustParse(p.PostItID)
-	postIt, err := h.postitRepo.FindByID(r.Context(), id)
+	ctx, cancel := context.WithTimeout(c.Context(), wsHandlerTimeout)
+	defer cancel()
+
+	postIt, err := h.postitRepo.FindByID(ctx, uuid.MustParse(p.PostItID))
 	if err != nil {
 		sendError(c, "post-it not found")
 		return
 	}
 	postIt.PosX = p.PosX
 	postIt.PosY = p.PosY
-	if err := h.postitRepo.Update(r.Context(), postIt); err != nil {
+	if err := h.postitRepo.Update(ctx, postIt); err != nil {
 		sendError(c, "failed to move post-it")
 		return
 	}
@@ -244,8 +254,10 @@ func (h *Handler) handleMovePostIt(c *wsInfra.Client, p domain.MovePostItPayload
 }
 
 func (h *Handler) handleUpdatePostIt(c *wsInfra.Client, p domain.UpdatePostItPayload) {
-	id := uuid.MustParse(p.PostItID)
-	postIt, err := h.postitRepo.FindByID(r.Context(), id)
+	ctx, cancel := context.WithTimeout(c.Context(), wsHandlerTimeout)
+	defer cancel()
+
+	postIt, err := h.postitRepo.FindByID(ctx, uuid.MustParse(p.PostItID))
 	if err != nil {
 		sendError(c, "post-it not found")
 		return
@@ -259,7 +271,7 @@ func (h *Handler) handleUpdatePostIt(c *wsInfra.Client, p domain.UpdatePostItPay
 	if p.IsPinned != nil {
 		postIt.IsPinned = *p.IsPinned
 	}
-	if err := h.postitRepo.Update(r.Context(), postIt); err != nil {
+	if err := h.postitRepo.Update(ctx, postIt); err != nil {
 		sendError(c, "failed to update post-it")
 		return
 	}
@@ -273,8 +285,10 @@ func (h *Handler) handleUpdatePostIt(c *wsInfra.Client, p domain.UpdatePostItPay
 }
 
 func (h *Handler) handleDeletePostIt(c *wsInfra.Client, p domain.DeletePostItPayload) {
-	id := uuid.MustParse(p.PostItID)
-	if err := h.postitRepo.Delete(r.Context(), id); err != nil {
+	ctx, cancel := context.WithTimeout(c.Context(), wsHandlerTimeout)
+	defer cancel()
+
+	if err := h.postitRepo.Delete(ctx, uuid.MustParse(p.PostItID)); err != nil {
 		sendError(c, "failed to delete post-it")
 		return
 	}
@@ -290,10 +304,6 @@ func (h *Handler) handleDeletePostIt(c *wsInfra.Client, p domain.DeletePostItPay
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-type contextKey string
-
-const contextKeyUserID contextKey = "user_id"
 
 func remarshal(src any, dst any) error {
 	b, err := json.Marshal(src)
@@ -312,7 +322,7 @@ func sendError(c *wsInfra.Client, msg string) {
 		Timestamp: time.Now(),
 	})
 	select {
-	case c.Send() <- payload:
-	default:
+	case c.SendChan() <- payload:
+	default: // cliente lento, drop
 	}
 }

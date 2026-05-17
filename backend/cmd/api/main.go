@@ -11,13 +11,31 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/joho/godotenv"
+
+	// Infrastructure
+	authInfra "github.com/kuromi-cat/backend/internal/infrastructure/auth"
 	"github.com/kuromi-cat/backend/internal/infrastructure/database"
 	wsInfra "github.com/kuromi-cat/backend/internal/infrastructure/websocket"
+
+	// Adapters — repositories
+	pgRepos "github.com/kuromi-cat/backend/internal/adapters/repositories/postgres"
+
+	// Adapters — handlers
+	"github.com/kuromi-cat/backend/internal/adapters/handlers/rest"
+	wsHandler "github.com/kuromi-cat/backend/internal/adapters/handlers/ws"
+
+	// Use cases
+	authUC   "github.com/kuromi-cat/backend/internal/usecases/auth"
+	coupleUC "github.com/kuromi-cat/backend/internal/usecases/couple"
+
+	// Middleware
+	"github.com/kuromi-cat/backend/pkg/middleware"
 )
 
 func main() {
 	_ = godotenv.Load()
 
+	// ---- Logger ----------------------------------------------------------
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	}))
@@ -37,10 +55,10 @@ func main() {
 		MaxConnIdleTime: 5 * time.Minute,
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	initCtx, initCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer initCancel()
 
-	pool, err := database.NewPool(ctx, dbCfg)
+	pool, err := database.NewPool(initCtx, dbCfg)
 	if err != nil {
 		slog.Error("failed to connect to database", "error", err)
 		os.Exit(1)
@@ -48,23 +66,52 @@ func main() {
 	defer pool.Close()
 	slog.Info("database connection established")
 
+	// ---- Repositories ----------------------------------------------------
+	userRepo   := pgRepos.NewUserRepository(pool)
+	coupleRepo := pgRepos.NewCoupleRepository(pool)
+	petRepo    := pgRepos.NewPetStateRepository(pool)
+	postitRepo := pgRepos.NewPostItRepository(pool)
+	pearlRepo  := pgRepos.NewPearlRepository(pool)
+
+	// ---- Infrastructure services -----------------------------------------
+	jwtSecret := mustGetenv("JWT_SECRET")
+	jwtExpHours := 24 * time.Hour
+	jwtSvc := authInfra.NewJWTService(jwtSecret, jwtExpHours)
+
 	// ---- WebSocket Hub ---------------------------------------------------
 	hub := wsInfra.NewHub()
 	go hub.Run()
 	slog.Info("websocket hub started")
 
+	// ---- Use Cases -------------------------------------------------------
+	authUseCase   := authUC.NewUseCase(userRepo, coupleRepo, jwtSvc)
+	coupleUseCase := coupleUC.NewUseCase(coupleRepo)
+
+	// ---- Handlers --------------------------------------------------------
+	authHandler   := rest.NewAuthHandler(authUseCase)
+	coupleHandler := rest.NewCoupleHandler(coupleUseCase)
+	wsH           := wsHandler.NewHandler(hub, petRepo, postitRepo, pearlRepo, coupleRepo)
+
 	// ---- Router ----------------------------------------------------------
 	r := mux.NewRouter()
 	r.Use(loggingMiddleware)
 
-	// TODO (Prompt 2): montar HTTP handlers REST aquí.
-	// wsHandler := ws.NewHandler(hub, petRepo, postitRepo, pearlRepo, coupleRepo)
-	// r.HandleFunc("/ws/{coupleID}", wsHandler.ServeWS)
+	// Rutas públicas (sin Auth middleware)
+	r.HandleFunc("/health", healthHandler).Methods(http.MethodGet)
+	r.HandleFunc("/auth/create-base", authHandler.CreateBase).Methods(http.MethodPost)
+	r.HandleFunc("/auth/join-base",   authHandler.JoinBase).Methods(http.MethodPost)
 
-	r.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"status":"ok","service":"kuromi-cat-backend"}`))
-	}).Methods(http.MethodGet)
+	// Rutas protegidas — el subrouter aplica el middleware Auth
+	authMW := middleware.Auth(jwtSvc)
+
+	protected := r.NewRoute().Subrouter()
+	protected.Use(authMW)
+	protected.HandleFunc("/couples",      coupleHandler.Create).Methods(http.MethodPost)
+	protected.HandleFunc("/couples/join", coupleHandler.Join).Methods(http.MethodPost)
+	protected.HandleFunc("/couples/me",   coupleHandler.GetMine).Methods(http.MethodGet)
+
+	// WebSocket — el token llega como query param, extractBearerToken lo maneja
+	protected.HandleFunc("/ws/{coupleID}", wsH.ServeWS)
 
 	// ---- HTTP Server -----------------------------------------------------
 	addr := ":" + getenv("PORT", "8080")
@@ -97,6 +144,15 @@ func main() {
 		slog.Error("graceful shutdown failed", "error", err)
 	}
 	slog.Info("server stopped")
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+func healthHandler(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write([]byte(`{"status":"ok","service":"kuromi-cat-backend"}`))
 }
 
 func loggingMiddleware(next http.Handler) http.Handler {

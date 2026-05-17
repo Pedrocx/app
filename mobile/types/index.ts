@@ -12,7 +12,6 @@ export type PetMood = 'happy' | 'neutral' | 'sad' | 'hungry' | 'loved' | 'playfu
 export interface User {
   id: string;
   username: string;
-  email: string;
   displayName: string | null;
   avatarUrl: string | null;
   createdAt: string;
@@ -130,11 +129,11 @@ export interface DeletePostItPayload {
   postItId: string;
 }
 
-// Payload del evento POST_IT_MOVED entrante
+// Payload del evento POST_IT_MOVED entrante (ya transformado por snakeToCamel)
 export interface PostItMovedEvent {
-  post_it_id: string;
-  pos_x: number;
-  pos_y: number;
+  postItId: string;
+  posX: number;
+  posY: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -147,4 +146,18 @@ export interface AuthSession {
   userId: string;
   coupleId: string;
   token: string;
+}
+
+// Frictionless auth response shapes (after snakeToCamel transform)
+export interface CreateBaseResponse {
+  token: string;
+  userId: string;
+  coupleId: string;
+  inviteCode: string;
+}
+
+export interface JoinBaseResponse {
+  token: string;
+  userId: string;
+  coupleId: string;
 }

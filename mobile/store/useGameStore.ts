@@ -10,6 +10,7 @@ import type {
   WSMessage,
   PostItMovedEvent,
 } from '@/types';
+import { snakeToCamel } from '@/utils/snakeToCamel';
 
 // ============================================================
 // State shape
@@ -174,7 +175,9 @@ export const useGameStore = create<GameState & GameActions>()(
       handleWSMessage: (raw) => {
         let msg: WSMessage;
         try {
-          msg = JSON.parse(raw) as WSMessage;
+          // Apply snakeToCamel here because WS messages bypass the api.ts interceptor.
+          // The Go backend serializes all fields in snake_case (couple_id, hunger_level, etc.).
+          msg = snakeToCamel(JSON.parse(raw) as unknown) as WSMessage;
         } catch {
           console.error('[GameStore] Failed to parse WS message:', raw);
           return;
@@ -199,8 +202,8 @@ export const useGameStore = create<GameState & GameActions>()(
             break;
 
           case 'POST_IT_MOVED': {
-            const { post_it_id, pos_x, pos_y } = payload as PostItMovedEvent;
-            store.movePostIt(post_it_id, pos_x, pos_y);
+            const { postItId, posX, posY } = payload as PostItMovedEvent;
+            store.movePostIt(postItId, posX, posY);
             break;
           }
 

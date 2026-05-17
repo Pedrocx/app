@@ -4,7 +4,7 @@ import { wsService } from '@/services/websocket';
 import { useGameStore, selectIsConnected, selectPartnerOnline } from '@/store/useGameStore';
 import type { WSEventType } from '@/types';
 
-const WS_BASE_URL = process.env.EXPO_PUBLIC_WS_URL ?? 'ws://localhost:8080';
+const WS_BASE_URL = process.env.EXPO_PUBLIC_WS_URL ?? 'ws://10.0.2.2:8080'; // 10.0.2.2 = localhost en emulador Android
 
 interface UseWebSocketOptions {
   coupleId: string;
