@@ -1,0 +1,36 @@
+{
+  "name": "kuromi-cat-rebel-base",
+  "main": "expo-router/entry",
+  "version": "1.0.0",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "type-check": "tsc --noEmit",
+    "lint": "eslint . --ext .ts,.tsx"
+  },
+  "dependencies": {
+    "expo": "~53.0.0",
+    "expo-router": "~4.0.0",
+    "expo-status-bar": "~2.2.0",
+    "expo-build-properties": "~0.14.0",
+    "expo-notifications": "~0.29.0",
+    "expo-splash-screen": "~0.29.0",
+    "react": "18.3.1",
+    "react-native": "0.79.0",
+    "react-native-reanimated": "~3.17.0",
+    "react-native-gesture-handler": "~2.22.0",
+    "react-native-safe-area-context": "5.0.0",
+    "react-native-screens": "~4.4.0",
+    "zustand": "^5.0.3",
+    "immer": "^10.1.1"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.25.0",
+    "@types/react": "~18.3.0",
+    "@types/react-native": "~0.73.0",
+    "typescript": "^5.8.0",
+    "eslint": "^8.57.0",
+    "eslint-config-expo": "~8.0.0"
+  }
+}

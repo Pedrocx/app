@@ -1,0 +1,87 @@
+{
+  "expo": {
+    "name": "La Base Rebelde de Kuromi-Cat",
+    "slug": "kuromi-cat-rebel-base",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "kuromicatapp",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "platforms": ["android", "ios"],
+
+    "android": {
+      "package": "com.kuromicatrebelbase",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/adaptive-icon.png",
+        "backgroundColor": "#0A0A0F"
+      },
+      "softwareKeyboardLayoutMode": "pan",
+      "statusBar": {
+        "translucent": true,
+        "backgroundColor": "transparent",
+        "barStyle": "light-content",
+        "hidden": false
+      },
+      "navigationBar": {
+        "backgroundColor": "#0A0A0F",
+        "barStyle": "dark-content",
+        "visible": "leanback"
+      },
+      "edgeToEdgeEnabled": true,
+      "minSdkVersion": 26,
+      "compileSdkVersion": 35,
+      "targetSdkVersion": 35,
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.VIBRATE",
+        "android.permission.WAKE_LOCK",
+        "android.permission.RECEIVE_BOOT_COMPLETED"
+      ]
+    },
+
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.kuromicatrebelbase",
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": false
+        }
+      }
+    },
+
+    "plugins": [
+      "expo-router",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "newArchEnabled": true,
+            "enableProguardInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true
+          },
+          "ios": {
+            "newArchEnabled": true
+          }
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#6B00C4"
+        }
+      ]
+    ],
+
+    "experiments": {
+      "typedRoutes": true
+    },
+
+    "extra": {
+      "eas": {
+        "projectId": "REPLACE_WITH_EAS_PROJECT_ID"
+      }
+    }
+  }
+}
